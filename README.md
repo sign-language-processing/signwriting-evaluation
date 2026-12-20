@@ -24,6 +24,7 @@ the more effective the evaluation metric is in capturing the nuances of sign lan
 - [CLIPScore](signwriting_evaluation/metrics/clip/clip.py) - CLIPScore between SignWriting images. (Using the original CLIP model)
 - [Similarity](signwriting_evaluation/metrics/similarity/similarity.py) - symbol distance score for SignWriting FSW strings.
 - [Similarity v2](signwriting_evaluation/metrics/similarity_v2/similarity_v2.py) - the improved, name-aware symbol distance [(README)](signwriting_evaluation/metrics/similarity_v2/similarity_v2.md).
+- [Similarity v3](signwriting_evaluation/metrics/similarity_v3/similarity_v3.py) - multi-resolution phonological Weighted Soft-F1 symbol distance with 3D handshape & visual glyph priors, monotonic Soft-Edit multi-sign alignment, and timing-aware sequence scoring in Rust [(README)](signwriting_evaluation/metrics/similarity_v3/similarity_v3.md).
 
 ## Qualitative Evaluation
 

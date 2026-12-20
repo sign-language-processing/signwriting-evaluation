@@ -534,10 +534,13 @@ fn score_matrix<'py>(py: Python<'py>, hyps: Vec<String>, refs: Vec<String>) -> B
     pyo3::types::PyBytes::new_bound(py, &bytes)
 }
 
+mod v3;
+
 #[pymodule]
 fn _similarity_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(score_single, m)?)?;
     m.add_function(wrap_pyfunction!(score_single_many, m)?)?;
     m.add_function(wrap_pyfunction!(score_matrix, m)?)?;
+    m.add_class::<v3::ScorerV3>()?;
     Ok(())
 }
