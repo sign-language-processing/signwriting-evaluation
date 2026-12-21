@@ -80,7 +80,14 @@ Evaluated on the annotation assets bundled in `assets/annotation/`:
 | Human triplets (`triplet_pairs.jsonl`, $n=48$) | 91.7% | 95.8% | **95.8%** (46/48) |
 | Same / variation / mirror / different Spearman $\rho$ (`same_pairs.jsonl`) | −0.105 | −0.114 | **+0.247** |
 
-## 4. Precomputed Data Tables
+## 4. Regenerating Precomputed Data Tables
 
-- `signwriting_similarity_rs/data/glyph_visual_dist_u16.bin`: rendered pairwise pixel distance across all 652 canonical ISWA base symbols (symmetric upper triangle, quantized `u16` in `[0, 65535]`).
-- `signwriting_similarity_rs/data/hand3d_wilor_dist_u16.bin`: precomputed 3D anatomical handshape distance across the 261 ISWA handshapes (`0x100–0x204`, symmetric upper triangle, quantized `u16` in `[0, 65535]`).
+Both binary lookup tables in `signwriting_similarity_rs/data/` can be reproduced or verified byte-for-byte with [build_tables.py](build_tables.py):
+
+- `signwriting_similarity_rs/data/glyph_visual_dist_u16.bin`: rendered pairwise pixel cosine distance across all 652 canonical ISWA base symbols (`32×32` centered glyphs with `GaussianBlur(radius=0.6)`, `[2 * stroke, fill]` features, symmetric upper triangle quantized to `<u2`).
+- `signwriting_similarity_rs/data/hand3d_wilor_dist_u16.bin`: 3D anatomical handshape distance across the 261 ISWA handshapes (`0x100–0x204`, symmetric upper triangle quantized to `<u2`), built from the WiLoR submission (`benchmark/systems/wilor/cvpr2025.npy` & `cvpr2025_mano.npz`) in [sign-language-processing/3d-hands-benchmark](https://github.com/sign-language-processing/3d-hands-benchmark).
+
+```bash
+# Regenerate or verify both tables (fetches WiLoR poses from 3d-hands-benchmark or --benchmark-dir)
+python -m signwriting_evaluation.metrics.similarity_v3.build_tables --all --verify
+```
