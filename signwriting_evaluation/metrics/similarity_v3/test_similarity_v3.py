@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from scipy.stats import spearmanr
+from signwriting.formats.fsw_to_swu import fsw2swu
 from signwriting.utils.mirror import mirror_sign
 
 from signwriting_evaluation.metrics.similarity_v3 import SignWritingSimilarityV3Metric
@@ -217,6 +218,76 @@ class TestSignWritingSimilarityV3(unittest.TestCase):
                 self.assertAlmostEqual(got[i][j], self.metric.score_timed(h, r, tolerance_s=2.5), places=5)
         self.assertEqual(self.metric.score_timed_all([], refs), [])
         self.assertEqual(self.metric.score_timed_all(hyps, []), [[] for _ in hyps])
+
+    def test_empty_and_box_only_signs_score_zero_against_faced(self):
+        faced = "M518x518S2ff00482x482"
+        faced_manual = "M530x538S37602508x462S15a11493x494S20e00488x510S22f03469x517"
+        for empty in ("", "M500x500"):
+            for target in (faced, faced_manual):
+                self.assertEqual(self.metric.score_single_sign(empty, target), 0.0)
+                self.assertEqual(self.metric.score_single_sign(target, empty), 0.0)
+                self.assertEqual(self.metric.score(empty, target), 0.0)
+                self.assertEqual(self.metric.score(target, empty), 0.0)
+                self.assertEqual(self.metric.score_all([empty], [target])[0][0], 0.0)
+
+    def test_collinear_chain_with_unknown_symbol_safe_and_consistent(self):
+        chain_a = "M590x520S10000420x490S14c00460x490S15a00500x490Sfff00540x490"
+        chain_b = "M590x520S10000420x490S14c00460x490S15a00500x490Sfff00540x490"
+        s_single = self.metric.score_single_sign(chain_a, chain_b)
+        s_mat = struct.unpack("<d", self.metric._rs.score_matrix([chain_a], [chain_b]))[0]
+        s_clip = struct.unpack("<f", self.metric._rs.score_clips([[chain_a]], [[chain_b]], []))[0]
+        self.assertAlmostEqual(s_single, s_mat, places=12)
+        self.assertAlmostEqual(s_single, s_clip, places=5)
+        self.assertGreater(s_single, 0.0)
+        self.assertLessEqual(s_single, 1.0)
+
+    def test_corpus_score_and_score_self_contract(self):
+        a = "M530x538S37602508x462S15a11493x494S20e00488x510S22f03469x517"
+        b = "M518x533S1870a489x515S18701482x490"
+        c = "M510x510S10000490x490S2ff00482x465"
+        # SacreBLEU layout: references has shape [num_ref_sets][num_hyps]
+        self.assertAlmostEqual(self.metric.corpus_score([a, b], [[a, b]]), 1.0, places=5)
+        self.assertAlmostEqual(self.metric.corpus_score([a, b], [[c, c], [a, b]]), 1.0, places=5)
+        self.assertLess(self.metric.corpus_score([a, b], [[b, c]]), 0.5)
+        self.assertTrue(self.metric.SYMMETRIC)
+        self_mat = self.metric.score_self([a, b])
+        self.assertAlmostEqual(self_mat[0][0], 1.0, places=5)
+        self.assertAlmostEqual(self_mat[0][1], self_mat[1][0], places=5)
+
+    def test_implicit_false_disables_head_and_contact_forgiveness(self):
+        m_imp = SignWritingSimilarityV3Metric(implicit=True)
+        m_no_imp = SignWritingSimilarityV3Metric(implicit=False)
+        no_head = "M515x515S15a11490x490"
+        with_head = "M518x538S2ff00482x482S15a11490x531"
+        self.assertGreater(m_imp.score_single_sign(no_head, with_head), m_no_imp.score_single_sign(no_head, with_head))
+        touch_overlap = "M525x525S15a11490x490S15a19492x492S20500491x491"
+        no_touch = "M525x525S15a11490x490S15a19492x492"
+        self.assertGreater(
+            m_imp.score_single_sign(touch_overlap, no_touch),
+            m_no_imp.score_single_sign(touch_overlap, no_touch),
+        )
+
+    def test_swu_and_timed_edge_cases(self):
+        a = "M530x538S37602508x462S15a11493x494S20e00488x510S22f03469x517"
+        swu_a = fsw2swu(a)
+        self.assertAlmostEqual(self.metric.score(a, swu_a), 1.0, places=5)
+        self.assertAlmostEqual(self.metric.score_timed([(swu_a, 0.0, 1.0)], [(a, 0.0, 1.0)]), 1.0, places=5)
+        # Non-finite timestamps safely return 0.0 (never NaN)
+        s_nan = self.metric.score_timed([(a, float("nan"), 1.0)], [(a, 0.0, 1.0)], tolerance_s=2.5)
+        self.assertEqual(s_nan, 0.0)
+        # Direct Rust binding rejects mismatched time lengths cleanly with ValueError
+        with self.assertRaises(ValueError):
+            self.metric._rs.score_timed_clips([[a]], [], [[a]], [[(0.0, 1.0)]], [], 2.5)
+        with self.assertRaises(ValueError):
+            self.metric._rs.score_timed_clips([[a]], [[(0.0, 1.0), (1.0, 2.0)]], [[a]], [[(0.0, 1.0)]], [], 2.5)
+        # Timed 1<->2 merge allowed when adjacent pause <= tolerance_s, blocked when pause > tolerance_s
+        split_a = "M530x538S2ff00482x482S15a11493x514"
+        split_b = "M530x538S2ff00482x482S20e00488x530S22f03469x537"
+        whole = "M530x538S2ff00482x482S15a11493x514S20e00488x530S22f03469x537"
+        s_close = self.metric.score_timed([(whole, 0.0, 2.0)], [(split_a, 0.0, 1.0), (split_b, 1.0, 2.0)], 2.5)
+        s_paused = self.metric.score_timed([(whole, 0.0, 2.0)], [(split_a, 0.0, 1.0), (split_b, 4.0, 5.0)], 2.5)
+        self.assertGreater(s_close, 0.85)
+        self.assertLess(s_paused, s_close)
 
     def test_human_annotation_guardrails(self):
         if not ANN_DIR.exists():

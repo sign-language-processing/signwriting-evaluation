@@ -1,3 +1,4 @@
+#![allow(clippy::useless_conversion)]
 // Rust kernel for SignWriting Similarity v3 (SymbolsDistancesV3).
 //
 // Multi-resolution phonological Weighted Soft-F1 symbolic distance with:
@@ -599,6 +600,10 @@ fn parse_sign(d: &V3Data, fsw: &str) -> Vec<Sym> {
                     j += 1;
                 }
                 let y: f64 = fsw[y0..j].parse().unwrap_or(0.0);
+                if !x.is_finite() || !y.is_finite() {
+                    i = j;
+                    continue;
+                }
                 let raw5 = u32::from_str_radix(&fsw[i + 1..i + 6], 16).unwrap();
                 let key = &fsw[i..i + 6];
                 let kb = key.as_bytes();
@@ -1006,7 +1011,7 @@ fn compute_linear_order(syms: &[Sym]) -> Vec<usize> {
     order
 }
 
-fn build_form(d: &V3Data, syms: Vec<Sym>) -> Form {
+fn build_form(d: &V3Data, syms: Vec<Sym>, implicit_enabled: bool) -> Form {
     let is_linear_chain = is_hand_linear_chain(d, &syms);
     let linear_order = if is_linear_chain { compute_linear_order(&syms) } else { Vec::new() };
     let n = syms.len();
@@ -1052,7 +1057,7 @@ fn build_form(d: &V3Data, syms: Vec<Sym>) -> Form {
     let linear_w: Vec<f64> = linear_order.iter().map(|&idx| weights[idx]).collect();
     let linear_class: Vec<i32> = linear_order.iter().map(|&idx| syms[idx].class).collect();
     let linear_wsum: f64 = linear_w.iter().sum();
-    let implicit = implicit_classes(d, &syms);
+    let implicit = if implicit_enabled { implicit_classes(d, &syms) } else { (0, 0) };
     Form {
         syms,
         ids: Vec::new(),
@@ -1092,12 +1097,12 @@ fn add_face(d: &V3Data, s: &[Sym]) -> Vec<Sym> {
 fn prepare(d: &V3Data, implicit: bool, fsw: &str) -> Prepared {
     let syms = parse_sign(d, fsw);
     let hf = syms.iter().any(|x| x.class == d.head_class);
-    let faced = if implicit && !hf {
-        Some(build_form(d, add_face(d, &syms)))
+    let faced = if implicit && !syms.is_empty() && !hf {
+        Some(build_form(d, add_face(d, &syms), true))
     } else {
         None
     };
-    Prepared { has_face: hf, plain: build_form(d, syms), faced }
+    Prepared { has_face: hf, plain: build_form(d, syms, implicit), faced }
 }
 
 fn prepare_merged_clip(d: &V3Data, implicit: bool, clip: &[String]) -> Prepared {
@@ -1151,12 +1156,12 @@ fn prepare_merged_clip(d: &V3Data, implicit: bool, clip: &[String]) -> Prepared 
         if added_facial_this { has_facial_already = true; }
     }
     let hf = merged.iter().any(|x| x.class == d.head_class);
-    let faced = if implicit && !hf {
-        Some(build_form(d, add_face(d, &merged)))
+    let faced = if implicit && !merged.is_empty() && !hf {
+        Some(build_form(d, add_face(d, &merged), true))
     } else {
         None
     };
-    Prepared { has_face: hf, plain: build_form(d, merged), faced }
+    Prepared { has_face: hf, plain: build_form(d, merged, implicit), faced }
 }
 
 #[inline]
@@ -1524,7 +1529,7 @@ fn score_parsed(
             for j in 0..ln {
                 let wj = r_lw[j];
                 let mut best = (dp_prev[j + 1] + wi).min(dp_cur[j] + wj);
-                if hc_i == r_lc[j] {
+                if hc_i >= 0 && hc_i == r_lc[j] {
                     let id_c = identity(hi, r_ord[j]).min(1.0);
                     let sub = dp_prev[j] + 0.5 * (wi + wj) * id_c + 0.5 * (wi - wj).abs();
                     if sub < best { best = sub; }
@@ -1642,7 +1647,9 @@ fn interval_dist(a0: f64, a1: f64, b0: f64, b1: f64) -> f64 {
 
 #[inline(always)]
 fn time_weight(dist: f64, sigma: f64) -> f64 {
-    if dist <= 0.0 {
+    if !dist.is_finite() || !sigma.is_finite() || sigma <= 0.0 {
+        0.0
+    } else if dist <= 0.0 {
         1.0
     } else {
         let z = dist / sigma;
@@ -1785,7 +1792,7 @@ fn score_clip_orientation(
         return 0.0;
     }
 
-    let sigma = tolerance_s.filter(|&t| t > 0.0);
+    let sigma = tolerance_s.filter(|&t| t.is_finite() && t > 0.0);
     let max_gap = sigma.map(|s| TIMED_PRUNE_SIGMAS * s);
     let timed = match (sigma, hyp.times, ref_.times) {
         (Some(s), Some(ht), Some(rt)) if ht.len() == q_len && rt.len() == r_len => Some((s, max_gap.unwrap(), ht, rt)),
@@ -1795,7 +1802,7 @@ fn score_clip_orientation(
     if q_len == 1 && r_len == 1 {
         if let Some((sig, mg, ht, rt)) = timed {
             let td = interval_dist(ht[0].0, ht[0].1, rt[0].0, rt[0].1);
-            if td > mg {
+            if !td.is_finite() || td > mg {
                 return 0.0;
             }
             return time_weight(td, sig) * eval_sign_pair(d, implicit, &hyp.signs[0], &hyp.sign_tbls[0], &ref_.signs[0], scratch);
@@ -1814,7 +1821,7 @@ fn score_clip_orientation(
         for j in 0..r_len {
             if let Some((sig, mg, ht, rt)) = timed {
                 let td = interval_dist(ht[i].0, ht[i].1, rt[j].0, rt[j].1);
-                if td > mg {
+                if !td.is_finite() || td > mg {
                     seq.s_raw.push(0.0);
                     seq.s_eff.push(0.0);
                     continue;
@@ -1838,7 +1845,10 @@ fn score_clip_orientation(
             let ap = &hyp.pairs[i];
             let tbl = &hyp.pair_tbls[i];
             let adj_ok = match timed {
-                Some((sig, _, ht, _)) => interval_gap(ht[i].0, ht[i].1, ht[i + 1].0, ht[i + 1].1) <= sig,
+                Some((sig, _, ht, _)) => {
+                    let g = interval_gap(ht[i].0, ht[i].1, ht[i + 1].0, ht[i + 1].1);
+                    g.is_finite() && g <= sig
+                }
                 None => true,
             };
             for j in 0..r_len {
@@ -1850,7 +1860,7 @@ fn score_clip_orientation(
                     let m0 = ht[i].0.min(ht[i + 1].0);
                     let m1 = ht[i].1.max(ht[i + 1].1);
                     let td = interval_dist(m0, m1, rt[j].0, rt[j].1);
-                    if td > mg {
+                    if !td.is_finite() || td > mg {
                         seq.s21.push(0.0);
                         continue;
                     }
@@ -1878,14 +1888,15 @@ fn score_clip_orientation(
             let tbl = &hyp.sign_tbls[i];
             for j in 0..(r_len - 1) {
                 let wt = if let Some((sig, mg, ht, rt)) = timed {
-                    if interval_gap(rt[j].0, rt[j].1, rt[j + 1].0, rt[j + 1].1) > sig {
+                    let g = interval_gap(rt[j].0, rt[j].1, rt[j + 1].0, rt[j + 1].1);
+                    if !(g.is_finite() && g <= sig) {
                         seq.s12.push(0.0);
                         continue;
                     }
                     let m0 = rt[j].0.min(rt[j + 1].0);
                     let m1 = rt[j].1.max(rt[j + 1].1);
                     let td = interval_dist(ht[i].0, ht[i].1, m0, m1);
-                    if td > mg {
+                    if !td.is_finite() || td > mg {
                         seq.s12.push(0.0);
                         continue;
                     }
@@ -1989,7 +2000,7 @@ impl ScorerV3 {
         hyp_clips: Vec<Vec<String>>,
         ref_clips: Vec<Vec<String>>,
         ref_clips_mir: Vec<Vec<String>>,
-    ) -> Bound<'py, pyo3::types::PyBytes> {
+    ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
         self.score_clips_impl(py, hyp_clips, None, ref_clips, None, ref_clips_mir, None)
     }
 
@@ -2004,7 +2015,7 @@ impl ScorerV3 {
         ref_times: Vec<Vec<(f64, f64)>>,
         ref_clips_mir: Vec<Vec<String>>,
         tolerance_s: f64,
-    ) -> Bound<'py, pyo3::types::PyBytes> {
+    ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
         self.score_clips_impl(
             py,
             hyp_clips,
@@ -2028,7 +2039,43 @@ impl ScorerV3 {
         ref_times: Option<Vec<Vec<(f64, f64)>>>,
         ref_clips_mir: Vec<Vec<String>>,
         tolerance_s: Option<f64>,
-    ) -> Bound<'py, pyo3::types::PyBytes> {
+    ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+        if let Some(ref ht) = hyp_times {
+            if ht.len() != hyp_clips.len() {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "hyp_times length ({}) must match hyp_clips length ({})",
+                    ht.len(),
+                    hyp_clips.len()
+                )));
+            }
+            for (i, (c, t)) in hyp_clips.iter().zip(ht.iter()).enumerate() {
+                if c.len() != t.len() {
+                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                        "hyp_times[{i}] length ({}) must match hyp_clips[{i}] length ({})",
+                        t.len(),
+                        c.len()
+                    )));
+                }
+            }
+        }
+        if let Some(ref rt) = ref_times {
+            if rt.len() != ref_clips.len() {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "ref_times length ({}) must match ref_clips length ({})",
+                    rt.len(),
+                    ref_clips.len()
+                )));
+            }
+            for (i, (c, t)) in ref_clips.iter().zip(rt.iter()).enumerate() {
+                if c.len() != t.len() {
+                    return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                        "ref_times[{i}] length ({}) must match ref_clips[{i}] length ({})",
+                        t.len(),
+                        c.len()
+                    )));
+                }
+            }
+        }
         let d = v3_data();
         let implicit = self.implicit;
         let mir_pen = self.mirror_penalty;
@@ -2064,12 +2111,21 @@ impl ScorerV3 {
 
             let has_times = hyp_times.is_some() && ref_times.is_some();
 
-            // Deduplicate unique query and reference clips (quantized times included when timed)
-            type TimeKey = Vec<(i64, i64)>;
+            // Deduplicate unique query and reference clips (lossless canonical IEEE-754 bits when timed)
+            type TimeKey = Vec<(u64, u64)>;
             type HypKey = (Vec<String>, TimeKey);
             type RefKey = (Vec<String>, Vec<String>, TimeKey);
+            let canon_bits = |x: f64| -> u64 {
+                if x == 0.0 {
+                    0u64
+                } else if x.is_nan() {
+                    f64::NAN.to_bits()
+                } else {
+                    x.to_bits()
+                }
+            };
             let quant_t = |ts: &[(f64, f64)]| -> TimeKey {
-                ts.iter().map(|&(a, b)| ((a * 1000.0).round() as i64, (b * 1000.0).round() as i64)).collect()
+                ts.iter().map(|&(a, b)| (canon_bits(a), canon_bits(b))).collect()
             };
 
             let mut uniq_hyp: Vec<Vec<String>> = Vec::new();
@@ -2284,6 +2340,6 @@ impl ScorerV3 {
             });
             out
         });
-        pyo3::types::PyBytes::new_bound(py, &bytes)
+        Ok(pyo3::types::PyBytes::new_bound(py, &bytes))
     }
 }

@@ -20,6 +20,7 @@ import argparse
 import io
 import json
 import urllib.request
+import warnings
 from pathlib import Path
 from typing import Optional
 
@@ -158,6 +159,8 @@ def build_hand3d_matrix(
                 ori_t.append(np.median(tip_dists[mask, i, o], axis=0))
                 if mano_pose is not None:
                     ori_m.append(np.median(mano_pose[mask, i, o], axis=0))
+        if not ori_c:
+            continue
         arr_c, arr_a, arr_t = np.array(ori_c), np.array(ori_a), np.array(ori_t)
         med_c = np.median(arr_c, axis=0)
         if len(arr_c) > trim_keep:
@@ -210,8 +213,12 @@ def load_wilor_from_benchmark(
     try:
         with urllib.request.urlopen(f"{base_url}/cvpr2025_mano.npz") as resp:
             mano = np.load(io.BytesIO(resp.read()))["mano_pose"]
-    except Exception:
-        pass
+    except Exception as exc:
+        warnings.warn(
+            f"Could not download cvpr2025_mano.npz ({exc}); falling back to 21-keypoint pose-only blend.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     return poses, mano
 
 

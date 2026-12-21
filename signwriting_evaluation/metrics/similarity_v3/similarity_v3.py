@@ -10,7 +10,7 @@ from signwriting.tokenizer import normalize_signwriting
 from signwriting.utils.mirror import mirror_sign
 
 from signwriting_evaluation import _similarity_rs
-from signwriting_evaluation.metrics.base import SignWritingMetric
+from signwriting_evaluation.metrics.base import SignWritingMetric, validate_corpus_score_input
 
 DEFAULT_MIRROR_PENALTY: float = 0.92
 DEFAULT_TIME_TOLERANCE_S: float = 2.5
@@ -74,6 +74,8 @@ class SignWritingSimilarityV3Metric(SignWritingMetric):
     reading-order regularization for fingerspelling, complexity-weighted monotonic Soft-Edit sequence
     alignment with synergy-gated local 1<->2 head-aligned merging, and temporally pruned timed scoring.
     """
+
+    SYMMETRIC = True
 
     def __init__(self, implicit: bool = True, mirror_penalty: float = DEFAULT_MIRROR_PENALTY):
         super().__init__(name="SymbolsDistancesV3")
@@ -191,17 +193,21 @@ class SignWritingSimilarityV3Metric(SignWritingMetric):
             return [[] for _ in hypotheses]
         return self.score_timed_all_numpy(hypotheses, references, tolerance_s=tolerance_s).tolist()
 
+    def score_self(self, hypotheses: Sequence[Optional[str]], progress_bar: bool = False) -> list[list[float]]:
+        """Compute all-pairs self-similarity via the parallel Rust backend."""
+        hyps = list(hypotheses)
+        return self.score_all(hyps, hyps, progress_bar=progress_bar)
+
     def corpus_score(
         self,
-        hypotheses: list[Optional[str]],
-        references: list[list[Optional[str]]],
+        hypotheses: Sequence[Optional[str]],
+        references: Sequence[Sequence[Optional[str]]],
     ) -> float:
-        """Mean over corpus items of max similarity against each item's reference list."""
-        if not hypotheses:
+        """Mean over hypotheses of max similarity across reference sets (``[num_ref_sets][num_hyps]``)."""
+        validate_corpus_score_input(hypotheses, references)
+        if not hypotheses or not references:
             return 0.0
         total = 0.0
-        for hyp, refs in zip(hypotheses, references):
-            if not refs:
-                continue
+        for hyp, refs in zip(hypotheses, zip(*references)):
             total += max(self.score(hyp, ref) for ref in refs)
         return float(total / len(hypotheses))
