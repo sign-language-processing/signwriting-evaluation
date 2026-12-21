@@ -3,6 +3,7 @@ import unittest
 from signwriting_evaluation.metrics.bleu import SignWritingBLEU
 from signwriting_evaluation.metrics.chrf import SignWritingCHRF
 from signwriting_evaluation.metrics.similarity import SignWritingSimilarityMetric
+from signwriting_evaluation.metrics.similarity_v3 import SignWritingSimilarityV3Metric
 
 
 class TestMetricsReturnFloat(unittest.TestCase):
@@ -10,6 +11,7 @@ class TestMetricsReturnFloat(unittest.TestCase):
 
     def setUp(self):
         self.similarity = SignWritingSimilarityMetric()
+        self.similarity_v3 = SignWritingSimilarityV3Metric()
         self.bleu = SignWritingBLEU()
         self.chrf = SignWritingCHRF()
 
@@ -62,6 +64,24 @@ class TestMetricsReturnFloat(unittest.TestCase):
         references = [["M519x534S37900497x466S3770b497x485S15a51491x501S22f03481x513"]]
         score = self.similarity.corpus_score(hypotheses, references)
         self.assertIsInstance(score, float, "Corpus score should be float")
+
+    def test_similarity_v3_returns_float(self):
+        """Test that similarity v3 metric always returns Python float."""
+        h = "M530x538S37602508x462S15a11493x494S20e00488x510S22f03469x517"
+        r = "M519x534S37900497x466S3770b497x485S15a51491x501S22f03481x513"
+        self.assertIsInstance(self.similarity_v3.score(None, None), float)
+        self.assertIsInstance(self.similarity_v3.score(h, r), float)
+        self.assertIsInstance(self.similarity_v3.score(None, r), float)
+        self.assertIsInstance(self.similarity_v3.score(h, None), float)
+        for row in self.similarity_v3.score_all([h], [r]):
+            for val in row:
+                self.assertIsInstance(val, float)
+        self.assertIsInstance(self.similarity_v3.score_timed(None, None), float)
+        self.assertIsInstance(self.similarity_v3.score_timed([(h, 0.0, 1.0)], [(r, 0.0, 1.0)]), float)
+        for row in self.similarity_v3.score_timed_all([[(h, 0.0, 1.0)]], [[(r, 0.0, 1.0)]]):
+            for val in row:
+                self.assertIsInstance(val, float)
+        self.assertIsInstance(self.similarity_v3.corpus_score([h], [[r]]), float)
 
 
 if __name__ == '__main__':
